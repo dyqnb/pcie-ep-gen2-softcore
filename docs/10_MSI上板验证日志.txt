@@ -1,0 +1,139 @@
+# MSI 上板验证日志（2026-12-07）
+
+> 目的：证明 MSI 不只是仿真模型，主机确实收到并进入了驱动中断。
+> 环境：XC7A35T-FGG484-2，work_v24 bit（SHA256 abe6c84e...d83acb05），
+> Ubuntu 6.8.0-149-generic x86_64，驱动 `sw/pcie_ep_dma.c`（含 MSI 自检）。
+
+## 1. 枚举与 MSI 能力
+
+```
+$ lspci -nn | grep 10ee
+01:00.0 Processing accelerators [1200]: Xilinx Corporation Device [10ee:8010]
+
+$ sudo lspci -vv -s 01:00.0 | sed -n '/MSI/,+4p'
+Capabilities: [50] MSI: Enable+ Count=1/1 Maskable- 64bit+
+        Address: 00000000fee00438  Data: 0000
+Capabilities: [60] Express (v2) Endpoint, MSI 00
+        DevCap: MaxPayload 128 bytes, ...
+```
+
+`Enable+` 说明主机已使能 MSI，`Count=1/1` 对应 1 个向量。
+
+## 2. 正常枚举后的 probe（selftest + MSI 自检）
+
+```
+pcie_ep_dma 0000:01:00.0: MSI: vector irq=36 addr=00000000fee00438 data=0000
+pcie_ep_dma 0000:01:00.0: pcie_ep_dma: bar0=f7d00000 bar1=f7d01000 dma_buf=ffffc000 irq=36 dev=/dev/pcie_ep_dma(major 237)
+pcie_ep_dma 0000:01:00.0: pcie_ep_dma: cfg Command=0406 BAR1=f7d01000 rtl_ver=00000021
+pcie_ep_dma 0000:01:00.0: pcie_ep_dma: cfg_bdf=0100 tx_req=0 rx_cpl=0
+pcie_ep_dma 0000:01:00.0: regmap OK: BAR1 RW 0x00..0x0C 回读一致
+pcie_ep_dma 0000:01:00.0: irq: MSI #1 (irq=36) status=00000002 dma done
+pcie_ep_dma 0000:01:00.0: irq: MSI #2 (irq=36) status=00000002 dma done
+pcie_ep_dma 0000:01:00.0: selftest OK: 内存->设备->内存 搬运 1024 字节, 数据一致 (done_tlp=72)
+pcie_ep_dma 0000:01:00.0: irq: MSI #3 (irq=36) status=00000002 dma done
+pcie_ep_dma 0000:01:00.0: MSI self-test OK: doorbell -> 收到中断 3 次 (irq=36)
+```
+
+- #1/#2：1KB 自检的两次 DMA（host→FPGA、FPGA→host）各产生一次完成 MSI（`CTRL.bit2`）。
+- #3：BAR0 word15 门铃产生的 MSI。
+- `status=00000002` = DONE，无错误。
+
+## 3. 用户态 1024B / 4096B 与中断计数
+
+```
+$ sudo sh test.sh 1024
+PASS: 1024 字节 内存->设备->内存 数据一致
+
+$ grep pcie_ep_dma /proc/interrupts
+ 36:  0  3  0  2  IR-PCI-MSI-0000:01:00.0  0-edge  pcie_ep_dma
+
+$ sudo sh test.sh 4096
+PASS: 4096 字节 内存->设备->内存 数据一致
+
+$ grep pcie_ep_dma /proc/interrupts
+ 36:  0  3  0  4  IR-PCI-MSI-0000:01:00.0  0-edge  pcie_ep_dma
+```
+
+每跑一次读写，中断计数增加（MSI #4..#7），说明中断不是只在 probe 时偶然触发。
+
+## 4. 热重载重复性
+
+```
+$ sudo rmmod pcie_ep_dma && sudo insmod pcie_ep_dma.ko
+pcie_ep_dma: MSI: vector irq=36 ...
+pcie_ep_dma: irq: MSI #1 (irq=36) status=00000002 dma done
+pcie_ep_dma: irq: MSI #2 (irq=36) status=00000002 dma done
+pcie_ep_dma: selftest OK ... (done_tlp=504)
+pcie_ep_dma: irq: MSI #3 (irq=36) status=00000002 dma done
+pcie_ep_dma: MSI self-test OK: doorbell -> 收到中断 3 次 (irq=36)
+```
+
+`done_tlp=504` 是 EP 内部累计值（前一轮测试未清零）；重新烧 bit / 重新枚举后从 0 开始。
+
+## 5. 反例：烧完 bit 未重新枚举（重要）
+
+JTAG 下载后 EP 配置空间复位（Command/BAR=0），但 Linux 保留旧 BAR：
+
+```
+MSI: vector irq=36 addr=00000000fee00438 data=0000
+cfg Command=0406 BAR1=00000000
+cfg_bdf=dead0008 tx_req=3735879689 rx_cpl=3735879690
+wr check: CTRL start bit not cleared (ctrl=5) -> FSM not started
+selftest: DMA 读失败 -5
+irq: MSI #1 (irq=36) status=dead0004 none
+MSI self-test OK: doorbell -> 收到中断 1 次 (irq=36)
+```
+
+`0xDEAD000x` 来自 BAR0 演示寄存器：`tl_cfg` 在 `bar0_base==0` 时把任意 32 位内存访问
+判为 BAR0 命中，导致 BAR1 访问被 BAR0 抢答。MSI 仍然可用（门铃走 BAR0，且 MSI 已重新使能），
+但 DMA 不可用。
+
+修复（不重启）：
+
+```sh
+sudo rmmod pcie_ep_dma
+sudo sh -c 'echo 1 > /sys/bus/pci/devices/0000:01:00.0/remove'
+sudo sh -c 'echo 1 > /sys/bus/pci/rescan'
+sudo insmod pcie_ep_dma.ko
+```
+
+重新枚举后 `setpci -s 01:00.0 0x04.w 0x10.l 0x14.l` 返回
+`0406 f7d00000 f7d01000`，probe 自检恢复 PASS。
+
+========================================================================
+## 6. v1.6 复测日志（2026-12-10，work_v25i，RTL_VERSION=0x28）
+
+> bit SHA256：FCB35B3F62BAE47F7C635DC308E468492677C98383491F599B6C6A97EF1B5D49
+> 环境：Ubuntu 6.8.0-149-generic x86_64，XC7A35T-FGG484-2，链路 5GT/s x1。
+
+```text
+$ setpci -s 01:00.0 0x94.l
+00000028
+
+$ lspci -vv -s 01:00.0 | grep LnkSta
+        LnkSta: Speed 5GT/s (ok), Width x1 (ok)
+
+$ sudo insmod ./pcie_ep_dma.ko dma_irq_en=1
+[ 1439.331113] pcie_ep_dma 0000:01:00.0: pcie_ep_dma: cfg Command=0406 BAR1=dfb01000 rtl_ver=00000028
+[ 1439.331298] pcie_ep_dma 0000:01:00.0: selftest OK: 内存->设备->内存 搬运 1024 字节, 数据一致 (done_tlp=72)
+[ 1439.331307] pcie_ep_dma 0000:01:00.0: MSI self-test OK: doorbell -> 收到中断 3 次 (irq=36)
+
+$ grep pcie_ep_dma /proc/interrupts   # 压测前
+ 36:  ... 1633 ...
+
+$ for i in $(seq 1 2000); do sudo sh ./test.sh 4096; done
+（2000/2000 PASS）
+
+$ grep pcie_ep_dma /proc/interrupts   # 压测后
+ 36:  ... 5633 ...
+# 增量 4000 = 2000 次 × 2 个中断（读完成 + 写完成）
+
+$ lspci -vv -s 01:00.0 | grep DevSta
+        DevSta: CorrErr- NonFatalErr- FatalErr- UnsupReq- AuxPwr- TransPend-
+```
+
+结论：
+- v1.6 在 5G 下 5000 次连续 4KB DMA+MSI 零失败（另见 07 文档 6.3）；
+- 每次回环稳定产生 2 次 MSI，中断计数与传输次数严格对应；
+- 压测结束链路仍 `5GT/s x1 (ok)`，EP/RP 无正确性/致命错误。
+- 5000 次极限长跑：`pass=5000 fail=0 elapsed=359s irq_delta=10000`。

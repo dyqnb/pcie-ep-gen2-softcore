@@ -1,0 +1,53 @@
+# Build / tool outputs
+work/
+work_*/
+.Xil/
+xsim.dir/
+tmp/
+*.xpr
+*.runs/
+*.cache/
+*.hw/
+*.ip_user_files/
+*.sim/
+
+# Logs and reports
+*.log
+*.jou
+*.str
+*.pb
+*.wdb
+*.vcd
+*.csv
+*.rpt
+webtalk*
+
+# Bitstreams / probes / checkpoints
+*.bit
+*.bin
+*.ltx
+*.dcp
+*.xci
+
+# Simulation / synthesis caches
+*.obj
+*.sdb
+*.shm
+*.protoinst
+xvlog*
+xelab*
+xsim*
+
+# Kernel module build artifacts
+*.o
+*.ko
+*.mod
+*.mod.c
+*.cmd
+Module.symvers
+modules.order
+.tmp_versions/
+
+# Keep the verified v1.6 bitstream and ILA probes
+!bit/pcie_ep_top.bit
+!bit/pcie_ep_top.ltx
