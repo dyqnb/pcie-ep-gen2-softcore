@@ -2,7 +2,7 @@
 
 > 版本 **v1.6** · 2026-12-10 · 已验证构建 `work_v25i` · RTL_VERSION=0x28
 >
-> 自研 PCIe Endpoint 协议栈（LTSSM / DLL / TL 全部 RTL 实现），
+> vibecoding 设计的 PCIe Endpoint 软核（LTSSM / DLL / TL 全部 RTL 实现），
 > 不使用 Xilinx PCIe 硬核，基于 7 系列 GTP + PIPE 收发；
 > 内置 4KB DMA 回环演示、Linux 字符驱动、完整仿真与上板验证工程。
 > v1.6 重点解决长期压测掉链：2.5G/5G 各 400 次、5G 5000 次连续回环零失败，
@@ -192,7 +192,7 @@ sudo sh test.sh 4096
 
 ### 6.5 合规与责任边界
 
-- 本包为**个人自研**工程，非 Xilinx/PCI-SIG 官方 IP，不提供质量/适销性/特定用途担保。
+- 本包为个人 vibecoding 设计工程，非 Xilinx/PCI-SIG 官方 IP，不提供质量/适销性/特定用途担保。
 - `PCIE_VENDOR_ID` 当前为 `10EE`（Xilinx 示例 ID）。**商用/公开销售前请改为自己申请
   的 VID/DID**，并自行承担 PCI-SIG、商标、出口管制等合规责任。
 - `src/phy/xpipe/` 为 Xilinx 生成的 PIPE wrapper 源码，受 Xilinx 许可约束；
@@ -222,7 +222,7 @@ sudo sh test.sh 4096
 
 ## 8. 许可与交付说明（模板，卖家可按需修改）
 
-- 本包为**个人自研**工程，非 Xilinx/PCI-SIG 官方 IP，不提供任何形式的质量担保。
+- 本包为个人 vibecoding 设计工程，非 Xilinx/PCI-SIG 官方 IP，不提供任何形式的质量担保。
 - 交付内容：本目录全部源码、仿真、工程脚本、约束、驱动、已验证比特流、文档。
 - 不包含：FPGA 开发板、Vivado 许可证、PCI-SIG 会员/VID。
 - 购买者获得**个人学习/原型开发**使用权；未经许可不得二次转售、公开传播或用于量产认证。
